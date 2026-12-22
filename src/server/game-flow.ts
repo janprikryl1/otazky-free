@@ -1,11 +1,20 @@
-import { ApiError, dbError } from "@/lib/api";
-import { generatePin } from "@/lib/game";
-import { supabaseAdmin as db } from "@/lib/supabase/admin";
-import type { GameSessionRow, QuestionRow } from "@/lib/types";
+import "server-only";
 
+import { generatePin } from "@/lib/game";
+import type { GameSessionRow, QuestionRow } from "@/lib/types";
+import { ApiError, dbError } from "@/server/api";
+import { announceChange } from "@/server/broadcast";
 import { getQuestions, getSessionById } from "@/server/queries";
+import { clearSnapshots } from "@/server/snapshot-cache";
+import { supabaseAdmin as db } from "@/server/supabase";
 
 const AUTO_REVEAL_DELAY_MS = 1500;
+
+/** Call only once everything the phones will read has been written. */
+async function gameChanged(sessionId: string) {
+  clearSnapshots();
+  await announceChange(sessionId);
+}
 
 function questionWindow(question: QuestionRow) {
   const startedAt = new Date();
@@ -84,6 +93,8 @@ export async function startGame(sessionId: string): Promise<GameSessionRow> {
   if (error) throw dbError(error);
   if (!data) throw new ApiError("Kvíz už byl spuštěn.", 409);
 
+  await gameChanged(sessionId);
+
   return data as GameSessionRow;
 }
 
@@ -91,11 +102,22 @@ export async function startGame(sessionId: string): Promise<GameSessionRow> {
  * Points are applied here rather than on answer, so a player cannot read
  * their own score mid-question to learn whether they were right. Guarding
  * on status keeps the transition idempotent.
+ *
+ * `expectedIndex` is the question the caller was looking at. A repeated or
+ * delayed request then cannot close a later question by mistake.
  */
 export async function revealQuestion(
   sessionId: string,
+  expectedIndex?: number,
 ): Promise<GameSessionRow> {
   const session = await getSessionById(sessionId);
+
+  if (
+    expectedIndex !== undefined &&
+    session.current_question_index !== expectedIndex
+  ) {
+    return session;
+  }
 
   if (session.status === "reveal") return session;
   if (session.status !== "question") {
@@ -112,6 +134,7 @@ export async function revealQuestion(
     .update({ status: "reveal" })
     .eq("id", sessionId)
     .eq("status", "question")
+    .eq("current_question_index", session.current_question_index)
     .select("*")
     .maybeSingle();
 
@@ -125,19 +148,33 @@ export async function revealQuestion(
     p_question_id: question.id,
   });
 
+  // announced even when scoring failed: the question is closed either way
+  await gameChanged(sessionId);
+
   if (scoreError) throw dbError(scoreError);
 
   return data as GameSessionRow;
 }
 
-export async function nextQuestion(sessionId: string): Promise<GameSessionRow> {
+/** For `expectedIndex` see `revealQuestion`; here it prevents skipping. */
+export async function nextQuestion(
+  sessionId: string,
+  expectedIndex?: number,
+): Promise<GameSessionRow> {
   const session = await getSessionById(sessionId);
 
   if (session.status === "finished") return session;
 
+  if (
+    expectedIndex !== undefined &&
+    session.current_question_index !== expectedIndex
+  ) {
+    return session;
+  }
+
   if (session.status === "question") {
     // close and score the running question first
-    await revealQuestion(sessionId);
+    await revealQuestion(sessionId, session.current_question_index);
   }
 
   const questions = await getQuestions(session.quiz_id);
@@ -168,6 +205,8 @@ export async function nextQuestion(sessionId: string): Promise<GameSessionRow> {
   if (error) throw dbError(error);
   if (!data) return getSessionById(sessionId);
 
+  await gameChanged(sessionId);
+
   return data as GameSessionRow;
 }
 
@@ -191,6 +230,8 @@ export async function finishGame(sessionId: string): Promise<GameSessionRow> {
 
   if (error) throw dbError(error);
 
+  await gameChanged(sessionId);
+
   return data as GameSessionRow;
 }
 
@@ -210,7 +251,7 @@ export async function autoRevealIfExpired(
   if (Date.now() < endsAt + AUTO_REVEAL_DELAY_MS) return session;
 
   try {
-    return await revealQuestion(session.id);
+    return await revealQuestion(session.id, session.current_question_index);
   } catch {
     return session;
   }

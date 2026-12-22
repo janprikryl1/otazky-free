@@ -1,3 +1,5 @@
+import "server-only";
+
 import { requireEnv } from "@/lib/env";
 
 /**
@@ -15,8 +17,4 @@ export function serverSupabaseConfig() {
       process.env.SUPABASE_SERVICE_ROLE_KEY,
     ),
   };
-}
-
-export function adminPassword() {
-  return requireEnv("ADMIN_PASSWORD", process.env.ADMIN_PASSWORD);
 }

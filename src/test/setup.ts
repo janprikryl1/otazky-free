@@ -1,11 +1,17 @@
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
 
+import { clearSnapshots } from "@/server/snapshot-cache";
 import { cookieJar } from "@/test/cookie-jar";
 
-process.env.ADMIN_PASSWORD ??= "testovaci-heslo";
 process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://test.supabase.co";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= "test-anon";
 process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-service";
+
+/** Every test has its own database, so nothing may carry over. */
+beforeEach(clearSnapshots);
+
+/** Tests must not call the network. */
+vi.mock("@/server/broadcast", () => ({ announceChange: async () => {} }));
 
 /** No Next.js internal throws happen in tests, so this can be a no-op. */
 vi.mock("next/navigation", () => ({

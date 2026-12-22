@@ -1,3 +1,5 @@
+import "server-only";
+
 import { unstable_rethrow } from "next/navigation";
 
 /** An error whose message is safe to show the user. */
@@ -14,9 +16,19 @@ export class ApiError extends Error {
 const NETWORK_HINTS =
   /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|getaddrinfo|socket hang up/i;
 
+const TIMEOUT_HINTS = /abort|timeout|timed out/i;
+
 /** Turns a Supabase error into a message the user can act on. */
 export function dbError(error: { message: string; code?: string }): ApiError {
   console.error("[supabase]", error);
+
+  // 57014 = query_canceled, i.e. Postgres hit its own statement timeout
+  if (error.code === "57014" || TIMEOUT_HINTS.test(error.message)) {
+    return new ApiError(
+      "Server je teď přetížený. Zkus to prosím za chvilku znovu.",
+      503,
+    );
+  }
 
   if (NETWORK_HINTS.test(error.message)) {
     return new ApiError(

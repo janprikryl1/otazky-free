@@ -1,9 +1,6 @@
 import { connection, type NextRequest } from "next/server";
-
-import { ApiError, withApi } from "@/lib/api";
 import { isValidPin } from "@/lib/game";
-
-import { getSessionByPin } from "@/server/queries";
+import { ApiError, withApi } from "@/server/api";
 import { buildPlayerState } from "@/server/state";
 import { parseUuid } from "@/server/validate";
 
@@ -25,7 +22,7 @@ export async function GET(request: NextRequest) {
 
     if (rawSessionId !== null) {
       const sessionId = parseUuid(rawSessionId, "Identifikátor hry");
-      return buildPlayerState(sessionId, playerId);
+      return buildPlayerState({ sessionId }, playerId);
     }
 
     if (pin === null) {
@@ -36,8 +33,6 @@ export async function GET(request: NextRequest) {
       throw new ApiError("PIN hry musí mít šest číslic.", 400);
     }
 
-    const session = await getSessionByPin(pin);
-
-    return buildPlayerState(session.id, playerId);
+    return buildPlayerState({ pin }, playerId);
   });
 }

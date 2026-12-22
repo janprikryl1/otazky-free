@@ -1,6 +1,6 @@
 /**
  * Public environment values, safe to read in the browser. Secrets live in
- * `env.server.ts` so they cannot be pulled into the client bundle.
+ * `src/server/env.ts` so they cannot be pulled into the client bundle.
  */
 export function requireEnv(name: string, value: string | undefined): string {
   if (!value || value.trim() === "") {

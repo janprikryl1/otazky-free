@@ -1,7 +1,25 @@
 export type GameStatus = "lobby" | "question" | "reveal" | "finished";
 
+export type UserRow = {
+  id: string;
+  email: string;
+  name: string;
+  password_hash: string;
+  created_at: string;
+};
+
+export type UserSessionRow = {
+  id: string;
+  user_id: string;
+  token_hash: string;
+  expires_at: string;
+  created_at: string;
+};
+
 export type QuizRow = {
   id: string;
+  /** NULL only for quizzes made before accounts existed. */
+  owner_id: string | null;
   title: string;
   description: string | null;
   created_at: string;
@@ -56,9 +74,24 @@ type Insertable<T, Optional extends keyof T> = Omit<T, Optional> &
 export type Database = {
   public: {
     Tables: {
+      users: {
+        Row: UserRow;
+        Insert: Insertable<UserRow, "id" | "created_at">;
+        Update: Partial<UserRow>;
+        Relationships: [];
+      };
+      user_sessions: {
+        Row: UserSessionRow;
+        Insert: Insertable<UserSessionRow, "id" | "created_at">;
+        Update: Partial<UserSessionRow>;
+        Relationships: [];
+      };
       quizzes: {
         Row: QuizRow;
-        Insert: Insertable<QuizRow, "id" | "created_at" | "description">;
+        Insert: Insertable<
+          QuizRow,
+          "id" | "created_at" | "description" | "owner_id"
+        >;
         Update: Partial<QuizRow>;
         Relationships: [];
       };
@@ -184,6 +217,13 @@ export type AdminGameState = {
   reveal: RevealInfo | null;
   leaderboard: LeaderboardEntry[];
   isLastQuestion: boolean;
+};
+
+/** The signed-in moderator, as the UI may see them. */
+export type SessionUser = {
+  id: string;
+  email: string;
+  name: string;
 };
 
 export type AdminQuizListItem = {

@@ -1,16 +1,14 @@
-import { ApiError, asRecord, dbError, readJson, withApi } from "@/lib/api";
-import { supabaseAdmin } from "@/lib/supabase/admin";
-
-import { requireAdmin } from "@/server/guard";
+import { ApiError, asRecord, dbError, readJson, withApi } from "@/server/api";
+import { requireOwnQuiz } from "@/server/guard";
 import { getQuestions } from "@/server/queries";
+import { supabaseAdmin } from "@/server/supabase";
 import { parseIdList, parseUuid } from "@/server/validate";
 
 export async function POST(request: Request) {
   return withApi(async () => {
-    await requireAdmin();
-
     const body = asRecord(await readJson(request));
     const quizId = parseUuid(body.quizId, "Identifikátor kvízu");
+    await requireOwnQuiz(quizId);
 
     const orderedIds = parseIdList(body.orderedIds);
     const existing = await getQuestions(quizId);

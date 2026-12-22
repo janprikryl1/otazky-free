@@ -1,4 +1,4 @@
-import { ApiError, asRecord, readJson, withApi } from "@/lib/api";
+import { ApiError, asRecord, readJson, withApi } from "@/server/api";
 
 import {
   finishGame,
@@ -6,7 +6,7 @@ import {
   revealQuestion,
   startGame,
 } from "@/server/game-flow";
-import { requireAdmin } from "@/server/guard";
+import { requireOwnSession } from "@/server/guard";
 import { buildAdminState } from "@/server/state";
 import { parseUuid } from "@/server/validate";
 
@@ -23,28 +23,36 @@ function parseAction(value: unknown): Action {
   throw new ApiError("Neznámá akce.", 400);
 }
 
+/** The question the moderator saw; absent in pages opened before it existed. */
+function parseQuestionIndex(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  throw new ApiError("Neplatné číslo otázky.", 400);
+}
+
 export async function POST(
   request: Request,
   ctx: RouteContext<"/api/admin/sessions/[sessionId]/advance">,
 ) {
   return withApi(async () => {
-    await requireAdmin();
-
     const sessionId = parseUuid(
       (await ctx.params).sessionId,
       "Identifikátor hry",
     );
-    const action = parseAction(asRecord(await readJson(request)).action);
+    const body = asRecord(await readJson(request));
+    const action = parseAction(body.action);
+    const questionIndex = parseQuestionIndex(body.questionIndex);
+    await requireOwnSession(sessionId);
 
     switch (action) {
       case "start":
         await startGame(sessionId);
         break;
       case "reveal":
-        await revealQuestion(sessionId);
+        await revealQuestion(sessionId, questionIndex);
         break;
       case "next":
-        await nextQuestion(sessionId);
+        await nextQuestion(sessionId, questionIndex);
         break;
       case "finish":
         await finishGame(sessionId);

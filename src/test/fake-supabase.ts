@@ -13,12 +13,14 @@ type QueryError = { message: string; code?: string };
 
 type Result<T> = { data: T; error: QueryError | null };
 
-type Filter = { column: string; value: unknown };
+type Filter = { column: string; test: (value: unknown) => boolean };
 
 type Order = { column: string; ascending: boolean };
 
-/** Mirrors the unique indexes from 0001_init.sql. */
+/** Mirrors the unique indexes from the migrations. */
 const UNIQUE_INDEXES: Record<string, ((row: Row) => string)[]> = {
+  users: [(row) => `email:${String(row.email)}`],
+  user_sessions: [(row) => `token:${String(row.token_hash)}`],
   game_sessions: [(row) => `pin:${String(row.pin)}`],
   players: [
     (row) =>
@@ -51,6 +53,9 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   game_sessions: {
     quizzes: { table: "quizzes", localKey: "quiz_id", many: false },
   },
+  user_sessions: {
+    users: { table: "users", localKey: "user_id", many: false },
+  },
 };
 
 const EMBED_PATTERN = /(\w+)\s*\(([^)]*)\)/g;
@@ -70,6 +75,8 @@ export function resetTestUuids() {
 
 export class FakeSupabase {
   readonly tables: Record<string, Row[]> = {
+    users: [],
+    user_sessions: [],
     quizzes: [],
     questions: [],
     game_sessions: [],
@@ -142,8 +149,16 @@ export class FakeSupabase {
     const now = new Date().toISOString();
 
     switch (table) {
+      case "users":
+      case "user_sessions":
+        return { id: testUuid(), created_at: now };
       case "quizzes":
-        return { id: testUuid(), description: null, created_at: now };
+        return {
+          id: testUuid(),
+          owner_id: null,
+          description: null,
+          created_at: now,
+        };
       case "questions":
         return {
           id: testUuid(),
@@ -227,7 +242,21 @@ class FakeQuery implements PromiseLike<Result<Row[] | Row | null>> {
   }
 
   eq(column: string, value: unknown) {
-    this.filters.push({ column, value });
+    // like PostgREST, `eq` never matches NULL; that takes `is`
+    this.filters.push({
+      column,
+      test: (cell) => cell !== null && cell === value,
+    });
+    return this;
+  }
+
+  is(column: string, value: null) {
+    this.filters.push({ column, test: (cell) => cell === value });
+    return this;
+  }
+
+  in(column: string, values: unknown[]) {
+    this.filters.push({ column, test: (cell) => values.includes(cell) });
     return this;
   }
 
@@ -269,7 +298,7 @@ class FakeQuery implements PromiseLike<Result<Row[] | Row | null>> {
   }
 
   private matches(row: Row): boolean {
-    return this.filters.every((filter) => row[filter.column] === filter.value);
+    return this.filters.every((filter) => filter.test(row[filter.column]));
   }
 
   private sorted(rows: Row[]): Row[] {
@@ -417,6 +446,10 @@ class FakeQuery implements PromiseLike<Result<Row[] | Row | null>> {
   /** ON DELETE CASCADE for the relations the tests rely on. */
   private cascade(row: Row) {
     const cascades: Record<string, [string, string][]> = {
+      users: [
+        ["user_sessions", "user_id"],
+        ["quizzes", "owner_id"],
+      ],
       quizzes: [
         ["questions", "quiz_id"],
         ["game_sessions", "quiz_id"],

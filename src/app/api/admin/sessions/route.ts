@@ -1,10 +1,8 @@
 import { connection } from "next/server";
-
-import { dbError, withApi } from "@/lib/api";
-import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { GameStatus } from "@/lib/types";
-
-import { requireAdmin } from "@/server/guard";
+import { dbError, withApi } from "@/server/api";
+import { requireUser } from "@/server/guard";
+import { supabaseAdmin } from "@/server/supabase";
 
 export type AdminSessionListItem = {
   id: string;
@@ -19,11 +17,23 @@ export type AdminSessionListItem = {
 export async function GET() {
   return withApi(async () => {
     await connection();
-    await requireAdmin();
+    const user = await requireUser();
+    const db = supabaseAdmin();
 
-    const { data, error } = await supabaseAdmin()
+    const { data: owned, error: quizError } = await db
+      .from("quizzes")
+      .select("id")
+      .eq("owner_id", user.id);
+
+    if (quizError) throw dbError(quizError);
+
+    const quizIds = (owned ?? []).map((quiz) => quiz.id);
+    if (quizIds.length === 0) return { sessions: [] };
+
+    const { data, error } = await db
       .from("game_sessions")
       .select("id, pin, status, player_count, created_at, quizzes(title)")
+      .in("quiz_id", quizIds)
       .order("created_at", { ascending: false })
       .limit(20);
 

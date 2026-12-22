@@ -1,12 +1,13 @@
 import { Suspense } from "react";
 
-import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { currentUser } from "@/server/auth";
 
 import { AdminMenu } from "./admin-menu";
 
 async function AdminMenuSlot() {
-  if (!(await isAdminAuthenticated())) return null;
-  return <AdminMenu />;
+  const user = await currentUser();
+  if (!user) return null;
+  return <AdminMenu user={user} />;
 }
 
 export const metadata = {

@@ -36,6 +36,7 @@ The application is completely stateless, serverless, and optimized for zero-main
 
 ### 📝 Quiz Management Suite
 - **Interactive Quiz Builder**: Web-based administration interface (`/admin`) for creating, editing, and managing quizzes.
+- **Moderator Accounts**: Anyone can register with e-mail and password; each moderator sees and runs only their own quizzes and games.
 - **Configurable Questions**: Support for 2 to 4 multiple-choice options, custom question text, and per-question timers (5 to 300 seconds).
 - **Validation Guard**: Prevents launching sessions with missing answer keys or duplicate answer choices.
 
@@ -56,7 +57,7 @@ The application is completely stateless, serverless, and optimized for zero-main
 │                                                                           │
 │   • Server Route Handlers (/api/game/*, /api/admin/*)                     │
 │   • Server-Authoritative Game Loop & Speed Scoring Logic                  │
-│   • Password-Protected Admin Auth & Secure Cookie Session                 │
+│   • Moderator Accounts (scrypt hashes) & Server-Side Cookie Sessions      │
 └─────────────────────────────────────┬─────────────────────────────────────┘
                                       │
                Internal API           │ SUPABASE_SERVICE_ROLE_KEY
@@ -74,10 +75,11 @@ The application is completely stateless, serverless, and optimized for zero-main
 ```
 
 ### Real-Time & Fallback Strategy
-1. **Primary Transport**: Supabase Realtime broadcasts table row changes (`game_sessions`, `players`) via WebSockets to connected browsers.
+1. **Primary Transport**: When the game changes phase, the server sends one Supabase Realtime *Broadcast* message to all phones. Only the host screen subscribes to row changes (`game_sessions`, `players`), so the number of messages grows linearly with players. Broadcast needs **Realtime → Settings → Allow public access** to be on in Supabase (the default).
 2. **Metadata Protection**: Clients never receive raw answer tables directly through Realtime. Instead, Realtime signals state changes, prompting clients to fetch sanitized state from `/api/game/...`.
 3. **Automatic Fallback Polling**: If WebSocket connectivity drops or is blocked by restrictive corporate/venue networks, automatic background polling engages (6-second intervals for players, 4-second intervals for the host).
-4. **Dead-Host Fail-Safe**: If a host machine goes to sleep or disconnects during an active question, the server automatically resolves and closes the question once its expiration deadline passes.
+4. **Slow Networks**: Each phone runs at most one state request at a time and backs off after failures. Simultaneous state requests share one database load for 200 ms. Joining, answering and advancing the game are safe to repeat, so clients retry them after a lost reply.
+5. **Dead-Host Fail-Safe**: If a host machine goes to sleep or disconnects during an active question, the server automatically resolves and closes the question once its expiration deadline passes.
 
 ---
 
@@ -181,12 +183,13 @@ otazky-free/
 │   │   ├── ui/                          # Radix / shadcn/ui design primitives
 │   │   └── game/                        # Timer dials, vote charts, leaderboards, podium
 │   ├── hooks/                           # Realtime subscriptions and countdown timers
-│   ├── lib/                             # Shared utilities, scoring formulas, Supabase clients
-│   ├── server/                          # Server-side business logic, validation, queries
+│   ├── lib/                             # Client-safe shared code: scoring, types, browser Supabase
+│   ├── server/                          # Server-only code: auth, secrets, service-role DB, game logic
 │   └── test/                            # In-memory mock database & schema tests
 ├── supabase/
 │   ├── migrations/
-│   │   └── 0001_init.sql                # Production database schema, RLS, & triggers
+│   │   ├── 0001_init.sql                # Production database schema, RLS, & triggers
+│   │   └── 0002_users.sql               # Moderator accounts and quiz ownership
 │   └── seed.sql                         # Demo quiz dataset
 ├── biome.json                           # Linter and formatter configuration
 ├── components.json                      # shadcn/ui configuration
@@ -211,7 +214,6 @@ cp .env.example .env.local
 | `NEXT_PUBLIC_SUPABASE_URL` | Public / Browser | Supabase project URL (`https://<project-id>.supabase.co`) |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public / Browser | Supabase anonymous public key (used for Realtime events) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server Only | **Confidential.** Supabase service role key for privileged queries |
-| `ADMIN_PASSWORD` | Server Only | Master secret password used to authenticate to `/admin` |
 
 > ⚠️ **Security Warning**: Never prefix `SUPABASE_SERVICE_ROLE_KEY` with `NEXT_PUBLIC_` or commit it to version control. It bypasses PostgreSQL Row-Level Security and is strictly intended for server-side route execution.
 
@@ -238,17 +240,17 @@ pnpm install
 
 1. In your Supabase dashboard, navigate to **SQL Editor** → **New Query**.
 2. Run the initialization script from [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql). This configures the schema, check constraints, RLS policies, indexes, and Realtime publications.
-3. *(Optional)* Run [`supabase/seed.sql`](supabase/seed.sql) to populate a ready-to-play sample quiz.
+3. Run [`supabase/migrations/0002_users.sql`](supabase/migrations/0002_users.sql) to add moderator accounts. Quizzes created before this step have no owner; the first account to register takes them over.
+4. *(Optional)* Run [`supabase/seed.sql`](supabase/seed.sql) to populate a ready-to-play sample quiz.
 
 ### 3. Environment Configuration
 
-Populate `.env.local` with your Supabase credentials and an admin password:
+Populate `.env.local` with your Supabase credentials:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-ADMIN_PASSWORD=your-secure-admin-password
 ```
 
 ### 4. Running the Development Server
@@ -289,7 +291,7 @@ pnpm format
 - **Game State Machine**: Strict phase progression (`lobby` → `question` → `reveal` → `finished`).
 - **Answer Secrecy**: Verification that active question payloads never expose answer indexes.
 - **Race Condition Prevention**: Double-submission prevention, duplicate nickname handling, and payload boundary checks.
-- **API Guarding**: HTTP 401 unauthorized assertions on all privileged admin endpoints.
+- **API Guarding**: HTTP 401 unauthorized assertions on all privileged admin endpoints, and 404 for another moderator's quizzes and games.
 
 ---
 
@@ -301,9 +303,8 @@ pnpm format
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY`
-   - `ADMIN_PASSWORD`
 4. Click **Deploy**.
-5. Once deployed, navigate to `https://your-domain.vercel.app/admin`, log in, and launch your live session.
+5. Once deployed, navigate to `https://your-domain.vercel.app/admin`, register an account, and launch your live session.
 
 ---
 

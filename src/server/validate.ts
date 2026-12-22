@@ -1,5 +1,7 @@
-import { ApiError } from "@/lib/api";
+import "server-only";
+
 import { charLength, isUuid, sanitizeText, truncate } from "@/lib/text";
+import { ApiError } from "@/server/api";
 
 export type QuestionPayload = {
   text: string;
@@ -168,4 +170,50 @@ export function parseIdList(value: unknown): string[] {
   }
 
   return ids;
+}
+
+export const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 200;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseEmail(value: unknown): string {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+
+  if (email === "") {
+    throw new ApiError("Zadej e-mail.", 400);
+  }
+  if (email.length > 254 || !EMAIL_PATTERN.test(email)) {
+    throw new ApiError("Tohle nevypadá jako platný e-mail.", 400);
+  }
+
+  return email;
+}
+
+/** Sign-in: only shape checks, the strength rules apply at registration. */
+export function parseCredentials(body: Record<string, unknown>) {
+  const email = parseEmail(body.email);
+  const password = body.password;
+
+  if (typeof password !== "string" || password === "") {
+    throw new ApiError("Zadej heslo.", 400);
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw new ApiError("Heslo je příliš dlouhé.", 400);
+  }
+
+  return { email, password };
+}
+
+export function parseRegistration(body: Record<string, unknown>) {
+  const { email, password } = parseCredentials(body);
+
+  // the password is hashed as-is: trimming it would surprise people
+  if ([...password].length < MIN_PASSWORD_LENGTH) {
+    throw new ApiError(
+      `Heslo musí mít alespoň ${MIN_PASSWORD_LENGTH} znaků.`,
+      400,
+    );
+  }
+
+  return { email, password, name: requiredText(body.name, "Jméno", 60) };
 }

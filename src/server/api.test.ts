@@ -7,7 +7,7 @@ import {
   jsonError,
   readJson,
   withApi,
-} from "@/lib/api";
+} from "@/server/api";
 
 function request(body: string, headers: Record<string, string> = {}): Request {
   return new Request("http://test.local/api", {
@@ -144,11 +144,11 @@ describe("withApi", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     const response = await withApi(async () => {
-      throw new Error("Chybí proměnná prostředí ADMIN_PASSWORD.");
+      throw new Error("Chybí proměnná prostředí SUPABASE_SERVICE_ROLE_KEY.");
     });
 
     const data = (await response.json()) as { error: string };
-    expect(data.error).toContain("ADMIN_PASSWORD");
+    expect(data.error).toContain("SUPABASE_SERVICE_ROLE_KEY");
   });
 });
 

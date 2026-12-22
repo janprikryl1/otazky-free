@@ -1,9 +1,9 @@
-import { clearAdminCookie } from "@/lib/admin-auth";
-import { withApi } from "@/lib/api";
+import { withApi } from "@/server/api";
+import { endUserSession } from "@/server/auth";
 
 export async function POST() {
   return withApi(async () => {
-    await clearAdminCookie();
+    await endUserSession();
     return { ok: true };
   });
 }

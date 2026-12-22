@@ -1,7 +1,7 @@
-import { withApi } from "@/lib/api";
+import { withApi } from "@/server/api";
 
 import { createSession } from "@/server/game-flow";
-import { requireAdmin } from "@/server/guard";
+import { requireOwnQuiz } from "@/server/guard";
 import { parseUuid } from "@/server/validate";
 
 export async function POST(
@@ -9,9 +9,8 @@ export async function POST(
   ctx: RouteContext<"/api/admin/quizzes/[quizId]/start">,
 ) {
   return withApi(async () => {
-    await requireAdmin();
-
     const quizId = parseUuid((await ctx.params).quizId, "Identifikátor kvízu");
+    await requireOwnQuiz(quizId);
     const session = await createSession(quizId);
 
     return { sessionId: session.id, pin: session.pin };

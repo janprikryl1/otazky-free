@@ -1,22 +1,21 @@
 import { connection } from "next/server";
-
-import { asRecord, dbError, readJson, withApi } from "@/lib/api";
-import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { AdminQuizListItem } from "@/lib/types";
-
-import { requireAdmin } from "@/server/guard";
+import { asRecord, dbError, readJson, withApi } from "@/server/api";
+import { requireUser } from "@/server/guard";
+import { supabaseAdmin } from "@/server/supabase";
 import { parseQuizPayload } from "@/server/validate";
 
 export async function GET() {
   return withApi(async () => {
     await connection();
-    await requireAdmin();
+    const user = await requireUser();
 
     const { data, error } = await supabaseAdmin()
       .from("quizzes")
       .select(
         "id, title, description, created_at, questions(id, correct_index)",
       )
+      .eq("owner_id", user.id)
       .order("created_at", { ascending: false });
 
     if (error) throw dbError(error);
@@ -45,13 +44,13 @@ export async function GET() {
 
 export async function POST(request: Request) {
   return withApi(async () => {
-    await requireAdmin();
+    const user = await requireUser();
 
     const payload = parseQuizPayload(asRecord(await readJson(request)));
 
     const { data, error } = await supabaseAdmin()
       .from("quizzes")
-      .insert(payload)
+      .insert({ ...payload, owner_id: user.id })
       .select("id")
       .single();
 

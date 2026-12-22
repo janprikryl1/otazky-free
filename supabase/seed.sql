@@ -1,12 +1,15 @@
 -- =====================================================================
 --  Seed: kvíz "Velký kvíz o Josefovi" (20 otázek)
 --
---  Spusť v Supabase → SQL Editor AŽ PO migraci 0001_init.sql.
+--  Spusť v Supabase → SQL Editor AŽ PO migracích 0001 a 0002.
 --  Skript je idempotentní – při opakovaném spuštění kvíz přepíše
 --  (včetně smazání jeho otázek a běžících her).
 --
 --  U otázek, kde zadání neurčilo správnou odpověď, je correct_index
 --  ponechán jako NULL – doplň ho v administraci (/admin).
+--
+--  Kvíz dostane nejstaršího registrovaného uživatele. Pokud ještě žádný
+--  není, převezme ho ten, kdo se zaregistruje jako první.
 -- =====================================================================
 
 begin;
@@ -14,10 +17,11 @@ begin;
 delete from public.quizzes where title = 'Velký kvíz o Josefovi';
 
 with novy_kviz as (
-  insert into public.quizzes (title, description)
+  insert into public.quizzes (title, description, owner_id)
   values (
     'Velký kvíz o Josefovi',
-    'Slavnostní narozeninový kvíz – 20 otázek o oslavenci.'
+    'Slavnostní narozeninový kvíz – 20 otázek o oslavenci.',
+    (select id from public.users order by created_at limit 1)
   )
   returning id
 )

@@ -32,7 +32,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useCountdown } from "@/hooks/use-countdown";
 import { useLiveState } from "@/hooks/use-live-state";
-import { apiSend, errorMessage, isUnauthorized } from "@/lib/fetcher";
+import {
+  apiSend,
+  apiSendReliably,
+  errorMessage,
+  isUnauthorized,
+} from "@/lib/fetcher";
 import { ANSWER_STYLES } from "@/lib/game";
 import type { AdminGameState } from "@/lib/types";
 
@@ -61,6 +66,7 @@ export function HostConsole({ sessionId }: { sessionId: string }) {
     useLiveState<AdminGameState>({
       url: `/api/admin/sessions/${sessionId}/state`,
       sessionId,
+      listenTo: "rows",
       pollMs: 4000,
       onError: handleAuthError,
     });
@@ -68,17 +74,24 @@ export function HostConsole({ sessionId }: { sessionId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
 
+  const questionIndex = data?.session.currentQuestionIndex;
+
   const act = useCallback(
     async (action: Action) => {
       setIsBusy(true);
       setActionError(null);
 
       try {
+        const url = `/api/admin/sessions/${sessionId}/advance`;
+
+        // a repeated start is refused, the other actions are safe to repeat
         setData(
-          await apiSend<AdminGameState>(
-            `/api/admin/sessions/${sessionId}/advance`,
-            { action },
-          ),
+          action === "start"
+            ? await apiSend<AdminGameState>(url, { action })
+            : await apiSendReliably<AdminGameState>(url, {
+                action,
+                questionIndex,
+              }),
         );
       } catch (caught) {
         if (!handleAuthError(caught)) {
@@ -89,7 +102,7 @@ export function HostConsole({ sessionId }: { sessionId: string }) {
         setIsBusy(false);
       }
     },
-    [sessionId, refresh, setData, handleAuthError],
+    [sessionId, questionIndex, refresh, setData, handleAuthError],
   );
 
   const removePlayer = useCallback(

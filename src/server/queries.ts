@@ -1,5 +1,5 @@
-import { ApiError, dbError } from "@/lib/api";
-import { supabaseAdmin } from "@/lib/supabase/admin";
+import "server-only";
+
 import type {
   AnswerRow,
   GameSessionRow,
@@ -7,6 +7,8 @@ import type {
   QuestionRow,
   QuizRow,
 } from "@/lib/types";
+import { ApiError, dbError } from "@/server/api";
+import { supabaseAdmin } from "@/server/supabase";
 
 export async function getSessionById(
   sessionId: string,
@@ -54,6 +56,19 @@ export async function getQuiz(quizId: string): Promise<QuizRow> {
   if (!data) throw new ApiError("Kvíz nebyl nalezen.", 404);
 
   return data as QuizRow;
+}
+
+export async function getQuestion(questionId: string): Promise<QuestionRow> {
+  const { data, error } = await supabaseAdmin()
+    .from("questions")
+    .select("*")
+    .eq("id", questionId)
+    .maybeSingle();
+
+  if (error) throw dbError(error);
+  if (!data) throw new ApiError("Otázka nebyla nalezena.", 404);
+
+  return data as QuestionRow;
 }
 
 export async function getQuestions(quizId: string): Promise<QuestionRow[]> {
@@ -111,4 +126,20 @@ export async function getPlayer(
   if (error) throw dbError(error);
 
   return (data as PlayerRow | null) ?? null;
+}
+
+export async function getAnswer(
+  questionId: string,
+  playerId: string,
+): Promise<AnswerRow | null> {
+  const { data, error } = await supabaseAdmin()
+    .from("answers")
+    .select("*")
+    .eq("question_id", questionId)
+    .eq("player_id", playerId)
+    .maybeSingle();
+
+  if (error) throw dbError(error);
+
+  return (data as AnswerRow | null) ?? null;
 }

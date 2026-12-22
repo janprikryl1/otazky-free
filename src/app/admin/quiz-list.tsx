@@ -121,7 +121,7 @@ export function QuizList() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3 pl-12">
         <div>
-          <h1 className="font-black text-3xl tracking-tight">Kvízy</h1>
+          <h1 className="font-black text-3xl tracking-tight">Moje kvízy</h1>
           <p className="text-muted-foreground text-sm">
             Uprav otázky, nebo jedním kliknutím spusť živou hru.
           </p>
@@ -187,8 +187,8 @@ export function QuizList() {
               Zatím tu není žádný kvíz
             </CardTitle>
             <CardDescription>
-              Vytvoř první kvíz, nebo spusť seed skript ze souboru{" "}
-              <code className="font-mono text-primary">supabase/seed.sql</code>.
+              Vytvoř svůj první kvíz tlačítkem „Nový kvíz“. Ostatní moderátoři
+              tvoje kvízy neuvidí.
             </CardDescription>
           </CardHeader>
         </Card>

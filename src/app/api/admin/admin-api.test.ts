@@ -1,18 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADMIN_COOKIE } from "@/lib/admin-auth";
+import { SESSION_COOKIE } from "@/server/auth";
 import { cookieJar } from "@/test/cookie-jar";
 import { FakeSupabase, resetTestUuids } from "@/test/fake-supabase";
-import { seedPlayer, seedQuiz } from "@/test/fixtures";
+import { seedQuiz as seedAnyQuiz, seedPlayer } from "@/test/fixtures";
 
 let db: FakeSupabase;
 
-vi.mock("@/lib/supabase/admin", () => ({
+vi.mock("@/server/supabase", () => ({
   supabaseAdmin: () => db,
 }));
 
 const { POST: login } = await import("@/app/api/admin/login/route");
 const { POST: logout } = await import("@/app/api/admin/logout/route");
+const { POST: register } = await import("@/app/api/admin/register/route");
 const { GET: listQuizzes, POST: createQuiz } = await import(
   "@/app/api/admin/quizzes/route"
 );
@@ -44,7 +45,8 @@ const { DELETE: removePlayer } = await import(
   "@/app/api/admin/sessions/[sessionId]/players/[playerId]/route"
 );
 
-const PASSWORD = process.env.ADMIN_PASSWORD as string;
+const PASSWORD = "tajne-heslo-123";
+const EMAIL = "moderator@example.com";
 const UUID = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 
 function post(body?: unknown): Request {
@@ -65,48 +67,165 @@ async function body<T = Record<string, unknown>>(
   return (await response.json()) as T;
 }
 
-async function signIn() {
-  const response = await login(post({ password: PASSWORD }));
+/** The signed-in user; quizzes seeded by the tests belong to them. */
+let me: string | null = null;
+
+function seedQuiz(...args: Parameters<typeof seedAnyQuiz>) {
+  const [database, questions] = args;
+  return seedAnyQuiz(database, questions, me);
+}
+
+/** Registers an account and leaves it signed in, like a new browser. */
+async function signUp(email = EMAIL, name = "Moderátor"): Promise<string> {
+  cookieJar.clear();
+  const response = await register(post({ name, email, password: PASSWORD }));
   expect(response.status).toBe(200);
+
+  const user = db.tables.users.find((row) => row.email === email);
+  me = user?.id as string;
+  return me;
+}
+
+async function signIn() {
+  await signUp();
 }
 
 beforeEach(() => {
   db = new FakeSupabase();
   resetTestUuids();
   cookieJar.clear();
+  me = null;
 });
 
-describe("přihlášení moderátora", () => {
-  it("nastaví cookie při správném heslu", async () => {
-    await signIn();
-    expect(cookieJar.has(ADMIN_COOKIE)).toBe(true);
+describe("registrace", () => {
+  it("založí účet a rovnou přihlásí", async () => {
+    await signUp();
+
+    expect(db.tables.users).toHaveLength(1);
+    expect(cookieJar.has(SESSION_COOKIE)).toBe(true);
+    expect((await listQuizzes()).status).toBe(200);
   });
 
-  it("v cookie neuloží heslo v čitelné podobě", async () => {
-    await signIn();
-    const token = cookieJar.get(ADMIN_COOKIE) as string;
+  it("heslo uloží jen jako hash a v databázi nemá token z cookie", async () => {
+    await signUp();
 
-    expect(token).not.toContain(PASSWORD);
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    const user = db.tables.users[0];
+    expect(user.password_hash).toMatch(/^scrypt\$/);
+    expect(String(user.password_hash)).not.toContain(PASSWORD);
+
+    const token = cookieJar.get(SESSION_COOKIE) as string;
+    const stored = db.tables.user_sessions[0].token_hash as string;
+    expect(stored).not.toBe(token);
+    expect(stored).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("odmítne špatné, prázdné i nesprávně typované heslo", async () => {
-    for (const password of ["spatne", "", null, 42, { password: PASSWORD }]) {
-      const response = await login(post({ password }));
-      expect(response.status).toBe(401);
-      expect(cookieJar.has(ADMIN_COOKIE)).toBe(false);
+  it("e-mail normalizuje a podruhé ho nepustí", async () => {
+    await signUp();
+    cookieJar.clear();
+
+    const response = await register(
+      post({
+        name: "Jiný",
+        email: "  MODERATOR@example.com ",
+        password: PASSWORD,
+      }),
+    );
+
+    expect(response.status).toBe(409);
+    expect(db.tables.users).toHaveLength(1);
+    expect(cookieJar.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it("odmítne neúplné nebo slabé údaje", async () => {
+    const invalid = [
+      { name: "Anna", email: EMAIL, password: "kratke" },
+      { name: "Anna", email: "neni-email", password: PASSWORD },
+      { name: "   ", email: EMAIL, password: PASSWORD },
+      { email: EMAIL, password: PASSWORD },
+      { name: "Anna", email: EMAIL, password: 12345678 },
+    ];
+
+    for (const payload of invalid) {
+      expect((await register(post(payload))).status).toBe(400);
     }
+
+    expect(db.tables.users).toHaveLength(0);
+    expect(cookieJar.has(SESSION_COOKIE)).toBe(false);
   });
 
-  it("odmítne heslo, které je jen prefixem toho správného", async () => {
-    const response = await login(post({ password: PASSWORD.slice(0, -1) }));
-    expect(response.status).toBe(401);
+  it("první účet převezme kvízy z doby před účty, další už ne", async () => {
+    const orphan = seedAnyQuiz(db);
+    const first = await signUp("prvni@example.com");
+
+    seedAnyQuiz(db);
+    await signUp("druhy@example.com");
+
+    const quizzes = db.tables.quizzes;
+    expect(quizzes.find((q) => q.id === orphan)?.owner_id).toBe(first);
+    expect(quizzes.filter((q) => q.owner_id === null)).toHaveLength(1);
+  });
+});
+
+describe("přihlášení", () => {
+  beforeEach(async () => {
+    await signUp();
+    cookieJar.clear();
   });
 
-  it("odhlášení cookie smaže", async () => {
-    await signIn();
+  it("se správným heslem nastaví cookie", async () => {
+    const response = await login(post({ email: EMAIL, password: PASSWORD }));
+
+    expect(response.status).toBe(200);
+    expect(cookieJar.has(SESSION_COOKIE)).toBe(true);
+  });
+
+  it("e-mail nerozlišuje velikost písmen", async () => {
+    const response = await login(
+      post({ email: "Moderator@Example.com", password: PASSWORD }),
+    );
+    expect(response.status).toBe(200);
+  });
+
+  it("špatné heslo i neznámý e-mail odmítne stejnou zprávou", async () => {
+    const wrongPassword = await login(post({ email: EMAIL, password: "x" }));
+    const unknownEmail = await login(
+      post({ email: "nikdo@example.com", password: PASSWORD }),
+    );
+
+    expect(wrongPassword.status).toBe(401);
+    expect(unknownEmail.status).toBe(401);
+    expect(await body(wrongPassword)).toEqual(await body(unknownEmail));
+    expect(cookieJar.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it("odmítne nesprávně typované údaje", async () => {
+    for (const password of ["", null, 42, { password: PASSWORD }]) {
+      const response = await login(post({ email: EMAIL, password }));
+      expect(response.status).toBe(400);
+    }
+    expect(cookieJar.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it("odhlášení zneplatní i ukradenou kopii cookie", async () => {
+    await login(post({ email: EMAIL, password: PASSWORD }));
+    const token = cookieJar.get(SESSION_COOKIE) as string;
+
     await logout();
-    expect(cookieJar.has(ADMIN_COOKIE)).toBe(false);
+    expect(cookieJar.has(SESSION_COOKIE)).toBe(false);
+    expect(db.tables.user_sessions).toHaveLength(1); // jen ta z registrace
+
+    cookieJar.set(SESSION_COOKIE, token);
+    expect((await listQuizzes()).status).toBe(401);
+  });
+
+  it("propadlou relaci neuzná a smaže ji", async () => {
+    await login(post({ email: EMAIL, password: PASSWORD }));
+    for (const session of db.tables.user_sessions) {
+      session.expires_at = new Date(Date.now() - 1000).toISOString();
+    }
+
+    expect((await listQuizzes()).status).toBe(401);
+    expect(db.tables.user_sessions).toHaveLength(1);
   });
 });
 
@@ -149,11 +268,76 @@ describe("ochrana admin endpointů", () => {
   });
 
   it("padělanou cookie neuzná", async () => {
-    cookieJar.set(ADMIN_COOKIE, "a".repeat(64));
+    cookieJar.set(SESSION_COOKIE, "a".repeat(43));
     expect((await listQuizzes()).status).toBe(401);
 
-    cookieJar.set(ADMIN_COOKIE, "");
+    cookieJar.set(SESSION_COOKIE, "");
     expect((await listQuizzes()).status).toBe(401);
+  });
+});
+
+describe("oddělení uživatelů", () => {
+  it("cizí kvízy a hry jsou neviditelné a nedotknutelné", async () => {
+    await signUp("anna@example.com", "Anna");
+    const quizId = seedQuiz(db);
+    const questionId = db.tables.questions[0].id as string;
+    const { sessionId } = await body<{ sessionId: string }>(
+      await startSession(new Request("http://test.local"), ctx({ quizId })),
+    );
+    const player = seedPlayer(db, sessionId, "Hráč");
+
+    await signUp("bob@example.com", "Bob");
+
+    const quizzes = await body<{ quizzes: unknown[] }>(await listQuizzes());
+    const sessions = await body<{ sessions: unknown[] }>(await listSessions());
+    expect(quizzes.quizzes).toEqual([]);
+    expect(sessions.sessions).toEqual([]);
+
+    const responses = await Promise.all([
+      quizDetail(new Request("http://test.local"), ctx({ quizId })),
+      updateQuiz(post({ title: "Ukradený" }), ctx({ quizId })),
+      deleteQuiz(new Request("http://test.local"), ctx({ quizId })),
+      addQuestion(post({ text: "A?", options: ["1", "2"] }), ctx({ quizId })),
+      updateQuestion(
+        post({ text: "B?", options: ["1", "2"] }),
+        ctx({ questionId }),
+      ),
+      deleteQuestion(new Request("http://test.local"), ctx({ questionId })),
+      reorder(post({ quizId, orderedIds: [questionId] })),
+      startSession(new Request("http://test.local"), ctx({ quizId })),
+      adminState(new Request("http://test.local"), ctx({ sessionId })),
+      advance(post({ action: "start" }), ctx({ sessionId })),
+      removePlayer(
+        new Request("http://test.local"),
+        ctx({ sessionId, playerId: player }),
+      ),
+    ]);
+
+    for (const response of responses) {
+      expect(response.status).toBe(404);
+    }
+
+    expect(db.tables.quizzes[0].title).toBe("Velký kvíz o Josefovi");
+    expect(db.tables.questions).toHaveLength(3);
+    expect(db.tables.game_sessions).toHaveLength(1);
+    expect(db.tables.game_sessions[0].status).toBe("lobby");
+    expect(db.tables.players).toHaveLength(1);
+  });
+
+  it("nový kvíz patří tomu, kdo ho vytvořil", async () => {
+    const anna = await signUp("anna@example.com", "Anna");
+    await createQuiz(post({ title: "Annin kvíz" }));
+
+    await signUp("bob@example.com", "Bob");
+    await createQuiz(post({ title: "Bobův kvíz" }));
+
+    const titles = await body<{ quizzes: { title: string }[] }>(
+      await listQuizzes(),
+    );
+    expect(titles.quizzes.map((quiz) => quiz.title)).toEqual(["Bobův kvíz"]);
+    expect(
+      db.tables.quizzes.find((quiz) => quiz.title === "Annin kvíz")?.owner_id,
+    ).toBe(anna);
   });
 });
 

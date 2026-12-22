@@ -31,11 +31,13 @@ const DEFAULT_QUESTIONS: QuestionSpec[] = [
 export function seedQuiz(
   db: FakeSupabase,
   questions: QuestionSpec[] = DEFAULT_QUESTIONS,
+  ownerId: string | null = null,
 ): string {
   const quizId = testUuid();
 
   db.tables.quizzes.push({
     id: quizId,
+    owner_id: ownerId,
     title: "Velký kvíz o Josefovi",
     description: null,
     created_at: new Date().toISOString(),

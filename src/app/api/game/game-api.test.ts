@@ -7,7 +7,7 @@ import { playerRow, seedPlayer, seedQuiz, sessionRow } from "@/test/fixtures";
 
 let db: FakeSupabase;
 
-vi.mock("@/lib/supabase/admin", () => ({
+vi.mock("@/server/supabase", () => ({
   supabaseAdmin: () => db,
 }));
 

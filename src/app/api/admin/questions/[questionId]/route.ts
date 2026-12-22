@@ -1,7 +1,6 @@
-import { asRecord, dbError, readJson, withApi } from "@/lib/api";
-import { supabaseAdmin } from "@/lib/supabase/admin";
-
-import { requireAdmin } from "@/server/guard";
+import { asRecord, dbError, readJson, withApi } from "@/server/api";
+import { requireOwnQuestion } from "@/server/guard";
+import { supabaseAdmin } from "@/server/supabase";
 import { parseQuestionPayload, parseUuid } from "@/server/validate";
 
 export async function PATCH(
@@ -9,13 +8,12 @@ export async function PATCH(
   ctx: RouteContext<"/api/admin/questions/[questionId]">,
 ) {
   return withApi(async () => {
-    await requireAdmin();
-
     const questionId = parseUuid(
       (await ctx.params).questionId,
       "Identifikátor otázky",
     );
     const payload = parseQuestionPayload(asRecord(await readJson(request)));
+    await requireOwnQuestion(questionId);
 
     const { error } = await supabaseAdmin()
       .from("questions")
@@ -38,12 +36,11 @@ export async function DELETE(
   ctx: RouteContext<"/api/admin/questions/[questionId]">,
 ) {
   return withApi(async () => {
-    await requireAdmin();
-
     const questionId = parseUuid(
       (await ctx.params).questionId,
       "Identifikátor otázky",
     );
+    await requireOwnQuestion(questionId);
 
     const { error } = await supabaseAdmin()
       .from("questions")

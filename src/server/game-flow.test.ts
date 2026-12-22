@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "@/lib/api";
+import { ApiError } from "@/server/api";
 import { FakeSupabase, resetTestUuids } from "@/test/fake-supabase";
 import { playerRow, seedPlayer, seedQuiz, sessionRow } from "@/test/fixtures";
 
 let db: FakeSupabase;
 
-vi.mock("@/lib/supabase/admin", () => ({
+vi.mock("@/server/supabase", () => ({
   supabaseAdmin: () => db,
 }));
 
@@ -378,7 +378,7 @@ describe("automatické uzavření po vypršení času", () => {
       Date.now() - 5000,
     ).toISOString();
 
-    const state = await buildPlayerState(session.id, anna);
+    const state = await buildPlayerState({ sessionId: session.id }, anna);
     expect(state.session.status).toBe("reveal");
     expect(state.reveal).not.toBeNull();
   });

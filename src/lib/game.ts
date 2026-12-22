@@ -6,6 +6,14 @@ export const MAX_SPEED_BONUS = 500;
 /** Grace period for answers delayed by network latency. */
 export const LATE_ANSWER_GRACE_MS = 1200;
 
+/** Realtime channel of one game, shared by the server and the browsers. */
+export function gameTopic(sessionId: string): string {
+  return `hra-${sessionId}`;
+}
+
+/** Sent on that channel when the game moves to another phase. */
+export const GAME_CHANGED_EVENT = "zmena";
+
 export const ANSWER_LABELS = ["A", "B", "C", "D"] as const;
 
 export const ANSWER_STYLES = [

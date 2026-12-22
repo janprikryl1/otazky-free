@@ -1,9 +1,8 @@
-import { ApiError, dbError, withApi } from "@/lib/api";
-import { supabaseAdmin } from "@/lib/supabase/admin";
-
-import { requireAdmin } from "@/server/guard";
-import { getPlayer, getSessionById } from "@/server/queries";
+import { ApiError, dbError, withApi } from "@/server/api";
+import { requireOwnSession } from "@/server/guard";
+import { getPlayer } from "@/server/queries";
 import { buildAdminState } from "@/server/state";
+import { supabaseAdmin } from "@/server/supabase";
 import { parseUuid } from "@/server/validate";
 
 /**
@@ -15,13 +14,11 @@ export async function DELETE(
   ctx: RouteContext<"/api/admin/sessions/[sessionId]/players/[playerId]">,
 ) {
   return withApi(async () => {
-    await requireAdmin();
-
     const params = await ctx.params;
     const sessionId = parseUuid(params.sessionId, "Identifikátor hry");
     const playerId = parseUuid(params.playerId, "Identifikátor hráče");
 
-    const session = await getSessionById(sessionId);
+    const session = await requireOwnSession(sessionId);
 
     if (session.status === "finished") {
       throw new ApiError("Hra už skončila, hráče už odebrat nelze.", 409);

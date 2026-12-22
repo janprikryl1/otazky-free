@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { apiSend } from "@/lib/fetcher";
 import { applyTheme, readTheme, type Theme } from "@/lib/theme";
+import type { SessionUser } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export type AdminMenuAction = {
@@ -65,7 +66,7 @@ export function useAdminMenuActions(actions: AdminMenuAction[]) {
  * Floats in the corner instead of taking a row in the layout: the live
  * game is projected, and every bar steals space from the question.
  */
-export function AdminMenu() {
+export function AdminMenu({ user }: { user: SessionUser }) {
   const router = useRouter();
   const pathname = usePathname();
   const pageActions = useSyncExternalStore(
@@ -157,6 +158,15 @@ export function AdminMenu() {
             tabIndex={-1}
             className="fixed top-15 left-3 z-50 flex w-60 animate-pop-in flex-col gap-1 rounded-xl border border-hairline bg-card p-2 shadow-2xl shadow-shade outline-none"
           >
+            <div className="flex flex-col px-3 pt-1.5 pb-2">
+              <span className="truncate font-bold text-sm">{user.name}</span>
+              <span className="truncate text-muted-foreground text-xs">
+                {user.email}
+              </span>
+            </div>
+
+            <span className="mb-1 h-px bg-raised-strong" />
+
             {pageActions.map((action) => (
               <button
                 key={action.label}
@@ -211,7 +221,7 @@ export function AdminMenu() {
               className={cn(itemClass, "hover:bg-raised-strong")}
             >
               <ListChecksIcon className="size-4 shrink-0 text-primary" />
-              Kvízy
+              Moje kvízy
             </Link>
 
             <button

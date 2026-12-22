@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCountdown } from "@/hooks/use-countdown";
 import { useLiveState } from "@/hooks/use-live-state";
-import { apiSend, errorMessage } from "@/lib/fetcher";
+import { apiSendReliably, errorMessage } from "@/lib/fetcher";
 import { ANSWER_STYLES, isValidPin } from "@/lib/game";
 import {
   clearStoredPlayer,
@@ -116,6 +116,16 @@ export function PlayerGame({ pin }: { pin: string }) {
         <Button asChild variant="outline" size="lg">
           <Link href="/">Zadat jiný PIN</Link>
         </Button>
+      </div>
+    );
+  }
+
+  // joined, but the state with our own data has not arrived yet
+  if (player && !data?.me && loadedUrl !== stateUrl) {
+    return (
+      <div className="flex flex-1 flex-col justify-center gap-4">
+        {error ? <ErrorNote message={error} /> : null}
+        <Spinner label="Připojuji tě do hry…" />
       </div>
     );
   }
@@ -263,23 +273,33 @@ function QuestionView({
   const hasAnswered = selectedIndex !== null;
 
   async function submit(optionIndex: number) {
-    if (hasAnswered || pendingIndex !== null || isOver) return;
+    if (!question || hasAnswered || pendingIndex !== null || isOver) return;
+
+    // on a slow network the game may move on before the reply arrives
+    const isCurrent = () => lastQuestionId.current === question.id;
 
     setPendingIndex(optionIndex);
     setError(null);
 
     try {
-      await apiSend("/api/game/answer", {
-        sessionId: state.session.id,
-        playerId: player.playerId,
-        optionIndex,
-      });
-      setLocalIndex(optionIndex);
+      await apiSendReliably(
+        "/api/game/answer",
+        {
+          sessionId: state.session.id,
+          playerId: player.playerId,
+          questionId: question.id,
+          optionIndex,
+        },
+        { shouldRetry: isCurrent },
+      );
+      if (isCurrent()) setLocalIndex(optionIndex);
     } catch (caught) {
-      setError(errorMessage(caught));
-      onAnswered();
+      if (isCurrent()) {
+        setError(errorMessage(caught));
+        onAnswered();
+      }
     } finally {
-      setPendingIndex(null);
+      if (isCurrent()) setPendingIndex(null);
     }
   }
 

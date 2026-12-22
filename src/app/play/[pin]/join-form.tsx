@@ -1,15 +1,16 @@
 "use client";
 
 import { LogInIcon, PartyPopperIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ErrorNote } from "@/components/game/status-note";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { apiSend, errorMessage } from "@/lib/fetcher";
+import { apiSendReliably, errorMessage } from "@/lib/fetcher";
 import type { StoredPlayer } from "@/lib/player-storage";
+import { randomUuid } from "@/lib/text";
 
 type JoinResponse = {
   playerId: string;
@@ -30,6 +31,9 @@ export function JoinForm({ pin, quizTitle, notice, onJoined }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
 
+  // One id per nickname: trying again after a lost reply is the same join.
+  const attempt = useRef<{ nickname: string; playerId: string } | null>(null);
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
 
@@ -40,13 +44,18 @@ export function JoinForm({ pin, quizTitle, notice, onJoined }: Props) {
       return;
     }
 
+    if (attempt.current?.nickname !== cleaned) {
+      attempt.current = { nickname: cleaned, playerId: randomUuid() };
+    }
+
     setIsSending(true);
     setError(null);
 
     try {
-      const response = await apiSend<JoinResponse>("/api/game/join", {
+      const response = await apiSendReliably<JoinResponse>("/api/game/join", {
         pin,
         nickname: cleaned,
+        playerId: attempt.current.playerId,
       });
 
       onJoined({

@@ -1,11 +1,9 @@
 import { connection } from "next/server";
-
-import { asRecord, dbError, readJson, withApi } from "@/lib/api";
-import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { AdminQuizDetail } from "@/lib/types";
-
-import { requireAdmin } from "@/server/guard";
-import { getQuestions, getQuiz } from "@/server/queries";
+import { asRecord, dbError, readJson, withApi } from "@/server/api";
+import { requireOwnQuiz } from "@/server/guard";
+import { getQuestions } from "@/server/queries";
+import { supabaseAdmin } from "@/server/supabase";
 import { parseQuizPayload, parseUuid } from "@/server/validate";
 
 export async function GET(
@@ -14,13 +12,10 @@ export async function GET(
 ) {
   return withApi(async () => {
     await connection();
-    await requireAdmin();
 
     const quizId = parseUuid((await ctx.params).quizId, "Identifikátor kvízu");
-    const [quiz, questions] = await Promise.all([
-      getQuiz(quizId),
-      getQuestions(quizId),
-    ]);
+    const { quiz } = await requireOwnQuiz(quizId);
+    const questions = await getQuestions(quiz.id);
 
     const detail: AdminQuizDetail = {
       id: quiz.id,
@@ -45,15 +40,15 @@ export async function PATCH(
   ctx: RouteContext<"/api/admin/quizzes/[quizId]">,
 ) {
   return withApi(async () => {
-    await requireAdmin();
-
     const quizId = parseUuid((await ctx.params).quizId, "Identifikátor kvízu");
     const payload = parseQuizPayload(asRecord(await readJson(request)));
+    const { user } = await requireOwnQuiz(quizId);
 
     const { error } = await supabaseAdmin()
       .from("quizzes")
       .update(payload)
-      .eq("id", quizId);
+      .eq("id", quizId)
+      .eq("owner_id", user.id);
 
     if (error) throw dbError(error);
 
@@ -66,14 +61,14 @@ export async function DELETE(
   ctx: RouteContext<"/api/admin/quizzes/[quizId]">,
 ) {
   return withApi(async () => {
-    await requireAdmin();
-
     const quizId = parseUuid((await ctx.params).quizId, "Identifikátor kvízu");
+    const { user } = await requireOwnQuiz(quizId);
 
     const { error } = await supabaseAdmin()
       .from("quizzes")
       .delete()
-      .eq("id", quizId);
+      .eq("id", quizId)
+      .eq("owner_id", user.id);
 
     if (error) throw dbError(error);
 

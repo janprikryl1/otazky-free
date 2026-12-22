@@ -1,25 +1,29 @@
-import { ApiError } from "@/lib/api";
+import "server-only";
+
 import { buildLeaderboard, countVotes } from "@/lib/game";
 import type {
   AdminGameState,
   AnswerRow,
   GameSessionRow,
   PlayerGameState,
+  PlayerRow,
   PublicQuestion,
   QuestionRow,
   RevealInfo,
   SessionSummary,
 } from "@/lib/types";
+import { ApiError } from "@/server/api";
 
 import { autoRevealIfExpired } from "@/server/game-flow";
 import {
   getAnswersForQuestion,
-  getPlayer,
   getPlayers,
   getQuestions,
   getQuiz,
   getSessionById,
+  getSessionByPin,
 } from "@/server/queries";
+import { sharedSnapshot } from "@/server/snapshot-cache";
 
 function toPublicQuestion(
   question: QuestionRow,
@@ -70,11 +74,12 @@ type Loaded = {
   questions: QuestionRow[];
   question: QuestionRow | null;
   answers: AnswerRow[];
+  players: PlayerRow[];
   quizTitle: string;
 };
 
-async function load(sessionId: string): Promise<Loaded> {
-  const fresh = await autoRevealIfExpired(await getSessionById(sessionId));
+async function load(session: GameSessionRow): Promise<Loaded> {
+  const fresh = await autoRevealIfExpired(session);
 
   const [quiz, questions] = await Promise.all([
     getQuiz(fresh.quiz_id),
@@ -86,31 +91,54 @@ async function load(sessionId: string): Promise<Loaded> {
       ? (questions[fresh.current_question_index] ?? null)
       : null;
 
-  const answers = question
-    ? await getAnswersForQuestion(fresh.id, question.id)
-    : [];
+  const [players, answers] = await Promise.all([
+    getPlayers(fresh.id),
+    question ? getAnswersForQuestion(fresh.id, question.id) : [],
+  ]);
 
   return {
     session: fresh,
     questions,
     question,
     answers,
+    players,
     quizTitle: quiz.title,
   };
 }
 
+type GameRef = { pin: string } | { sessionId: string };
+
+function loadShared(ref: GameRef, fresh = false): Promise<Loaded> {
+  const key = "pin" in ref ? `pin:${ref.pin}` : `id:${ref.sessionId}`;
+
+  return sharedSnapshot(
+    key,
+    async () =>
+      load(
+        "pin" in ref
+          ? await getSessionByPin(ref.pin)
+          : await getSessionById(ref.sessionId),
+      ),
+    { fresh },
+  );
+}
+
 /** Never carries the correct answer before the reveal. */
 export async function buildPlayerState(
-  sessionId: string,
+  ref: GameRef,
   playerId: string | null,
 ): Promise<PlayerGameState> {
-  const { session, questions, question, answers, quizTitle } =
-    await load(sessionId);
+  const isMe = (player: PlayerRow) => player.id === playerId;
+  let loaded = await loadShared(ref);
 
-  const [players, me] = await Promise.all([
-    getPlayers(session.id),
-    playerId ? getPlayer(session.id, playerId) : Promise.resolve(null),
-  ]);
+  // Someone who has just joined may be missing from a shared snapshot. The
+  // phone would take that as being removed, so make sure first.
+  if (playerId && !loaded.players.some(isMe)) {
+    loaded = await loadShared(ref, true);
+  }
+
+  const { session, questions, question, answers, players, quizTitle } = loaded;
+  const me = players.find(isMe) ?? null;
 
   const lastPoints = new Map(
     answers.map((answer) => [answer.player_id, answer.points]),
@@ -162,10 +190,10 @@ export async function buildPlayerState(
 export async function buildAdminState(
   sessionId: string,
 ): Promise<AdminGameState> {
-  const { session, questions, question, answers, quizTitle } =
-    await load(sessionId);
+  // never shared: the moderator must see the result of their own action
+  const { session, questions, question, answers, players, quizTitle } =
+    await load(await getSessionById(sessionId));
 
-  const players = await getPlayers(session.id);
   const lastPoints = new Map(
     answers.map((answer) => [answer.player_id, answer.points]),
   );
